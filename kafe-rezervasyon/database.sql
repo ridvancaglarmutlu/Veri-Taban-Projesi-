@@ -147,7 +147,12 @@ CREATE TABLE `rezervasyonlar` (
 -- gercek bir bcrypt hash'idir. Canli ortama gecerken bu hesabin sifresini
 -- mutlaka degistirin.
 INSERT INTO `yoneticiler` (`kullanici_adi`, `sifre`, `ad_soyad`) VALUES
-('admin', '$2a$10$E80aFHWhcNYMMnRvxUSNtuFwz7hql0/4IW4OazFFw0Drs5PlEfbXG', 'Sistem Yöneticisi');
+('admin', '$2y$10$WUgX26nuRxjYhJ69M/HtKOPSF.SEVREl9wgwQaI.y8nqmBAHaKZJi', 'Sistem Yöneticisi');
+
+-- Mevcut veritabaninda sifre tutmuyorsa phpMyAdmin SQL sekmesinde sadece bunu calistirin:
+UPDATE `yoneticiler`
+   SET `sifre` = '$2y$10$WUgX26nuRxjYhJ69M/HtKOPSF.SEVREl9wgwQaI.y8nqmBAHaKZJi'
+ WHERE `kullanici_adi` = 'admin';
 
 -- Masalar: farkli kapasite ve konumlarda 8 masa
 INSERT INTO `masalar` (`masa_adi`, `kapasite`, `konum`, `durum`) VALUES

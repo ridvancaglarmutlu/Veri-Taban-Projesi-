@@ -68,7 +68,7 @@ final class Auth
         // hemen false donerse, var olan bir hesapta bcrypt'in ~100ms
         // surmesi ile "bu kullanici adi yok" cevabinin 1ms surmesi
         // olculebilir hale gelir (kullanici numaralandirma).
-        $hash = is_array($yonetici) ? (string) $yonetici['sifre'] : self::sahteHash();
+        $hash = is_array($yonetici) ? trim((string) $yonetici['sifre']) : self::sahteHash();
 
         if (!password_verify($sifre, $hash) || $yonetici === null) {
             return false;
