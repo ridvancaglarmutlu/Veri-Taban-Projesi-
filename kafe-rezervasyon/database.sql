@@ -147,11 +147,12 @@ CREATE TABLE `rezervasyonlar` (
 -- gercek bir bcrypt hash'idir. Canli ortama gecerken bu hesabin sifresini
 -- mutlaka degistirin.
 INSERT INTO `yoneticiler` (`kullanici_adi`, `sifre`, `ad_soyad`) VALUES
-('admin', '$2y$10$WUgX26nuRxjYhJ69M/HtKOPSF.SEVREl9wgwQaI.y8nqmBAHaKZJi', 'Sistem Yöneticisi');
+('admin', '$2y$10$ILNWxGIWcQQYAOU4Dtnv2Oh4RNijomRtwtbN1FJMeBQWBJvl0z.Xm', 'Sistem Yöneticisi');
 
 -- Mevcut veritabaninda sifre tutmuyorsa phpMyAdmin SQL sekmesinde sadece bunu calistirin:
+-- (Auth.php: satir yoksa INSERT, hash tutmazsa UPDATE. Bu satir zorunlu degil.)
 UPDATE `yoneticiler`
-   SET `sifre` = '$2y$10$WUgX26nuRxjYhJ69M/HtKOPSF.SEVREl9wgwQaI.y8nqmBAHaKZJi'
+   SET `sifre` = '$2y$10$ILNWxGIWcQQYAOU4Dtnv2Oh4RNijomRtwtbN1FJMeBQWBJvl0z.Xm'
  WHERE `kullanici_adi` = 'admin';
 
 -- Masalar: farkli kapasite ve konumlarda 8 masa
@@ -221,6 +222,8 @@ INSERT INTO `rezervasyonlar`
 -- 7) YARDIMCI VIEW (opsiyonel) - Admin dashboard icin gunluk ozet
 -- View = kaydedilmis SELECT sorgusu. Dashboard'da ayni sorguyu tekrar
 -- tekrar yazmak yerine "SELECT * FROM v_gunluk_ozet" diyebiliriz.
+-- Import bu bolumu atlarsa tablo DEGIL, VIEW eksik kalir; uygulama
+-- app/schema.php ile ayni tanimi otomatik kurar (tam reimport gerekmez).
 -- =====================================================================
 CREATE OR REPLACE VIEW `v_gunluk_ozet` AS
 SELECT

@@ -114,7 +114,10 @@ Oturum yoksa korunan sayfalar `login.php` adresine 303 ile gider.
 | --- | --- |
 | `admin` | `admin123` |
 
-> Şifre veritabanında `password_hash()` ile üretilmiş bcrypt hash olarak saklanır. Gerçek
+> Şifre veritabanında `password_hash()` ile üretilmiş bcrypt hash olarak saklanır. `yoneticiler`
+> boş olsa veya eski `$2a$` hash XAMPP'ta tutmasa da `admin` / `admin123` ile ilk giriş
+> satırı dosyadan oluşturur / hash'i yeniler (phpMyAdmin `UPDATE` gerekmez). Veritabanı
+> kapalıysa giriş sayfası "şifre hatalı" değil, MySQL/import uyarısı gösterir. Gerçek
 > kullanımda ilk girişten sonra mutlaka değiştirin.
 
 ## Veritabanı Şeması

@@ -22,13 +22,63 @@ Auth::kontrol();
 $bugun = date('Y-m-d');
 $simdi = date('H:i:s');
 
-$ozetSatir = Database::fetchOne(
-    'SELECT tarih, toplam_rezervasyon, onayli_sayisi, iptal_sayisi,
+/**
+ * 1146 = tablo/view yok. MySQL VIEW eksigini de "Table" diye yazar.
+ * Sema varsa CREATE VIEW dener; olmazsa sifir ozet + flash, sayfa cokmez.
+ */
+$adminOzetSql = 'SELECT tarih, toplam_rezervasyon, onayli_sayisi, iptal_sayisi,
             tamamlanan_sayisi, onayli_misafir
        FROM v_gunluk_ozet
-      WHERE tarih = :tarih',
-    [':tarih' => $bugun]
-);
+      WHERE tarih = :tarih';
+
+$ozetSatir = null;
+try {
+    $ozetSatir = Database::fetchOne($adminOzetSql, [':tarih' => $bugun]);
+} catch (PDOException $e) {
+    $kod = (int) ($e->errorInfo[1] ?? 0);
+    if ($kod !== 1146) {
+        throw $e;
+    }
+
+    $iyilesti = false;
+    if (class_exists('Sema')) {
+        try {
+            Sema::gunlukOzetViewKur();
+            $ozetSatir = Database::fetchOne($adminOzetSql, [':tarih' => $bugun]);
+            $iyilesti = true;
+        } catch (PDOException $e2) {
+            error_log('[admin/index] v_gunluk_ozet: ' . $e2->getMessage());
+        }
+    }
+
+    if (!$iyilesti) {
+        try {
+            $ozetSatir = Database::fetchOne(
+                'SELECT tarih, toplam_rezervasyon, onayli_sayisi, iptal_sayisi,
+                        tamamlanan_sayisi, onayli_misafir
+                   FROM gunluk_ozet
+                  WHERE tarih = :tarih',
+                [':tarih' => $bugun]
+            );
+            $iyilesti = true;
+        } catch (PDOException $e3) {
+            $kod3 = (int) ($e3->errorInfo[1] ?? 0);
+            if ($kod3 !== 1146) {
+                throw $e3;
+            }
+        }
+    }
+
+    if (!$iyilesti) {
+        flash_ekle(
+            'Günlük özet görünümü eksik (VIEW `v_gunluk_ozet`; MySQL 1146 bunu tablo gibi yazar, hata metninde `gunluk_ozet` de görünebilir). '
+            . 'XAMPP htdocs altına `app/schema.php` ve `app/bootstrap.php` dosyalarını kopyalayıp paneli yenileyin — uygulama VIEW’i kurar, tüm SQL’i yeniden import etmeniz gerekmez. '
+            . 'Olmazsa phpMyAdmin’de database.sql bölüm 7’deki CREATE OR REPLACE VIEW `v_gunluk_ozet` ifadesini çalıştırın. '
+            . '`rezervasyonlar` tablosu yoksa tam database.sql gerekir.',
+            'danger'
+        );
+    }
+}
 
 $ozet = [
     'toplam_rezervasyon' => (int) ($ozetSatir['toplam_rezervasyon'] ?? 0),
@@ -38,31 +88,7 @@ $ozet = [
     'onayli_misafir'     => (int) ($ozetSatir['onayli_misafir'] ?? 0),
 ];
 
-// Isimli parametreler gercek prepared statement'ta bir kez kullanilabilir
-// (db.php, ATTR_EMULATE_PREPARES = false). Ayni tarihi iki yerde
-// :tarih yazmak HY093 hatasi verir; bu yuzden :t1 / :t2 ayrildi.
-$kapasite = Database::fetchOne(
-    "SELECT
-        (SELECT COUNT(*) FROM masalar) AS toplam_masa,
-        (SELECT COUNT(*) FROM masalar WHERE durum = 'aktif') AS aktif_masa,
-        (SELECT COUNT(*) FROM masalar WHERE durum = 'pasif') AS pasif_masa,
-        (SELECT COALESCE(SUM(kapasite), 0) FROM masalar WHERE durum = 'aktif') AS aktif_kapasite,
-        (SELECT COUNT(DISTINCT masa_id)
-           FROM rezervasyonlar
-          WHERE tarih = :t1 AND durum = 'onaylandi') AS bugun_dolu_masa,
-        (SELECT COUNT(DISTINCT masa_id)
-           FROM rezervasyonlar
-          WHERE tarih = :t2
-            AND durum = 'onaylandi'
-            AND baslangic_saati <= :saat
-            AND bitis_saati > :saat_bit) AS simdi_dolu_masa",
-    [
-        ':t1'        => $bugun,
-        ':t2'        => $bugun,
-        ':saat'      => $simdi,
-        ':saat_bit'  => $simdi,
-    ]
-) ?? [
+$kapasiteYedek = [
     'toplam_masa'     => 0,
     'aktif_masa'      => 0,
     'pasif_masa'      => 0,
@@ -70,6 +96,39 @@ $kapasite = Database::fetchOne(
     'bugun_dolu_masa' => 0,
     'simdi_dolu_masa' => 0,
 ];
+
+try {
+    // Isimli parametreler gercek prepared statement'ta bir kez kullanilabilir
+    // (db.php, ATTR_EMULATE_PREPARES = false). Ayni tarihi iki yerde
+    // :tarih yazmak HY093 hatasi verir; bu yuzden :t1 / :t2 ayrildi.
+    $kapasite = Database::fetchOne(
+        "SELECT
+            (SELECT COUNT(*) FROM masalar) AS toplam_masa,
+            (SELECT COUNT(*) FROM masalar WHERE durum = 'aktif') AS aktif_masa,
+            (SELECT COUNT(*) FROM masalar WHERE durum = 'pasif') AS pasif_masa,
+            (SELECT COALESCE(SUM(kapasite), 0) FROM masalar WHERE durum = 'aktif') AS aktif_kapasite,
+            (SELECT COUNT(DISTINCT masa_id)
+               FROM rezervasyonlar
+              WHERE tarih = :t1 AND durum = 'onaylandi') AS bugun_dolu_masa,
+            (SELECT COUNT(DISTINCT masa_id)
+               FROM rezervasyonlar
+              WHERE tarih = :t2
+                AND durum = 'onaylandi'
+                AND baslangic_saati <= :saat
+                AND bitis_saati > :saat_bit) AS simdi_dolu_masa",
+        [
+            ':t1'        => $bugun,
+            ':t2'        => $bugun,
+            ':saat'      => $simdi,
+            ':saat_bit'  => $simdi,
+        ]
+    ) ?? $kapasiteYedek;
+} catch (PDOException $e) {
+    if ((int) ($e->errorInfo[1] ?? 0) !== 1146) {
+        throw $e;
+    }
+    $kapasite = $kapasiteYedek;
+}
 
 $aktifMasa     = (int) $kapasite['aktif_masa'];
 $bugunDoluMasa = (int) $kapasite['bugun_dolu_masa'];
@@ -86,72 +145,84 @@ $misafirDoluluk = $aktifKapasite > 0
     ? (int) round(100 * $ozet['onayli_misafir'] / $aktifKapasite)
     : 0;
 
-$bugununKayitlari = Database::fetchAll(
-    'SELECT r.rezervasyon_kodu, r.musteri_adi, r.baslangic_saati,
-            r.bitis_saati, r.kisi_sayisi, r.durum, m.masa_adi
-       FROM rezervasyonlar r
-       INNER JOIN masalar m ON m.id = r.masa_id
-      WHERE r.tarih = :tarih
-      ORDER BY r.baslangic_saati, m.masa_adi',
-    [':tarih' => $bugun]
-);
+$bugununKayitlari = [];
+$kalanBugun       = 0;
+$aksamDoluMasa    = 0;
+$yediGunOnay      = 0;
+$yaklasanlar      = [];
+$aksamBas         = '19:00:00';
+$aksamBit         = '21:00:00';
+$haftaSon         = date('Y-m-d', strtotime('+6 days'));
 
-$kalanBugun = (int) Database::fetchValue(
-    "SELECT COUNT(*)
-       FROM rezervasyonlar
-      WHERE tarih = :t3
-        AND durum = 'onaylandi'
-        AND bitis_saati > :saat2",
-    [':t3' => $bugun, ':saat2' => $simdi]
-);
+try {
+    $bugununKayitlari = Database::fetchAll(
+        'SELECT r.rezervasyon_kodu, r.musteri_adi, r.baslangic_saati,
+                r.bitis_saati, r.kisi_sayisi, r.durum, m.masa_adi
+           FROM rezervasyonlar r
+           INNER JOIN masalar m ON m.id = r.masa_id
+          WHERE r.tarih = :tarih
+          ORDER BY r.baslangic_saati, m.masa_adi',
+        [':tarih' => $bugun]
+    );
+
+    $kalanBugun = (int) Database::fetchValue(
+        "SELECT COUNT(*)
+           FROM rezervasyonlar
+          WHERE tarih = :t3
+            AND durum = 'onaylandi'
+            AND bitis_saati > :saat2",
+        [':t3' => $bugun, ':saat2' => $simdi]
+    );
+
+    // Akşam penceresi varsayılan rezervasyon süresiyle aynı (19:00–21:00).
+    // Yüzde DEĞİL: çakışma formülünün kendisi — o aralıkta kaç masa dolu.
+    $aksamDoluMasa = (int) Database::fetchValue(
+        "SELECT COUNT(DISTINCT masa_id)
+           FROM rezervasyonlar
+          WHERE tarih = :t6
+            AND durum = 'onaylandi'
+            AND baslangic_saati < :aksam_bit
+            AND bitis_saati     > :aksam_bas",
+        [
+            ':t6'        => $bugun,
+            ':aksam_bit' => $aksamBit,
+            ':aksam_bas' => $aksamBas,
+        ]
+    );
+
+    $yediGunOnay = (int) Database::fetchValue(
+        "SELECT COUNT(*)
+           FROM rezervasyonlar
+          WHERE durum = 'onaylandi'
+            AND tarih BETWEEN :g1 AND :g2",
+        [':g1' => $bugun, ':g2' => $haftaSon]
+    );
+
+    $yaklasanlar = Database::fetchAll(
+        "SELECT r.rezervasyon_kodu, r.musteri_adi, r.tarih, r.baslangic_saati,
+                r.bitis_saati, r.kisi_sayisi, m.masa_adi
+           FROM rezervasyonlar r
+           INNER JOIN masalar m ON m.id = r.masa_id
+          WHERE r.durum = 'onaylandi'
+            AND (
+                  (r.tarih = :t4 AND r.bitis_saati > :saat3)
+                  OR r.tarih > :t5
+                )
+          ORDER BY r.tarih, r.baslangic_saati, m.masa_adi
+          LIMIT 8",
+        [
+            ':t4'    => $bugun,
+            ':saat3' => $simdi,
+            ':t5'    => $bugun,
+        ]
+    );
+} catch (PDOException $e) {
+    if ((int) ($e->errorInfo[1] ?? 0) !== 1146) {
+        throw $e;
+    }
+}
 
 $simdiBosMasa = max(0, $aktifMasa - $simdiDoluMasa);
-
-// Akşam penceresi varsayılan rezervasyon süresiyle aynı (19:00–21:00).
-// Yüzde DEĞİL: çakışma formülünün kendisi — o aralıkta kaç masa dolu.
-$aksamBas = '19:00:00';
-$aksamBit = '21:00:00';
-$aksamDoluMasa = (int) Database::fetchValue(
-    "SELECT COUNT(DISTINCT masa_id)
-       FROM rezervasyonlar
-      WHERE tarih = :t6
-        AND durum = 'onaylandi'
-        AND baslangic_saati < :aksam_bit
-        AND bitis_saati     > :aksam_bas",
-    [
-        ':t6'        => $bugun,
-        ':aksam_bit' => $aksamBit,
-        ':aksam_bas' => $aksamBas,
-    ]
-);
-
-$haftaSon = date('Y-m-d', strtotime('+6 days'));
-$yediGunOnay = (int) Database::fetchValue(
-    "SELECT COUNT(*)
-       FROM rezervasyonlar
-      WHERE durum = 'onaylandi'
-        AND tarih BETWEEN :g1 AND :g2",
-    [':g1' => $bugun, ':g2' => $haftaSon]
-);
-
-$yaklasanlar = Database::fetchAll(
-    "SELECT r.rezervasyon_kodu, r.musteri_adi, r.tarih, r.baslangic_saati,
-            r.bitis_saati, r.kisi_sayisi, m.masa_adi
-       FROM rezervasyonlar r
-       INNER JOIN masalar m ON m.id = r.masa_id
-      WHERE r.durum = 'onaylandi'
-        AND (
-              (r.tarih = :t4 AND r.bitis_saati > :saat3)
-              OR r.tarih > :t5
-            )
-      ORDER BY r.tarih, r.baslangic_saati, m.masa_adi
-      LIMIT 8",
-    [
-        ':t4'    => $bugun,
-        ':saat3' => $simdi,
-        ':t5'    => $bugun,
-    ]
-);
 
 $sayfaBasligi    = 'Yönetim paneli';
 $sayfaAciklamasi = 'Günlük rezervasyon özeti';

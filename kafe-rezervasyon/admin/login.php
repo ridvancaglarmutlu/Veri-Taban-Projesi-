@@ -13,7 +13,94 @@
  */
 
 require_once __DIR__ . '/../app/bootstrap.php';
-require_once APP_DIZIN . '/Auth.php';
+
+$authDosyasi = APP_DIZIN . '/Auth.php';
+if (!is_file($authDosyasi)) {
+    http_response_code(500);
+    die('app/Auth.php bulunamadı. kafe-rezervasyon klasörünün tamamını XAMPP htdocs altına kopyalayın (sadece login.php yetmez).');
+}
+require_once $authDosyasi;
+
+/**
+ * Ders hesabi (admin/admin123) satirini dosyadan uretir.
+ * Auth.php eski kopyadaysa (dersHesabiniSagla yok) SQL burada calisir;
+ * boylece "sadece login.php guncelledim" senaryosu da hash yazar.
+ */
+function login_ders_admin_hazirla(): void
+{
+    if (method_exists(Auth::class, 'dersHesabiniSagla')) {
+        Auth::dersHesabiniSagla();
+
+        return;
+    }
+
+    $hash = password_hash('admin123', PASSWORD_DEFAULT);
+    if (!is_string($hash) || $hash === '') {
+        throw new RuntimeException('password_hash üretilemedi. PHP bcrypt kapalı olabilir.');
+    }
+
+    $mevcut = Database::fetchOne(
+        'SELECT id, sifre
+           FROM yoneticiler
+          WHERE LOWER(TRIM(kullanici_adi)) = LOWER(:adi)
+          LIMIT 1',
+        [':adi' => 'admin']
+    );
+
+    if ($mevcut === null) {
+        Database::execute(
+            'INSERT INTO yoneticiler (kullanici_adi, sifre, ad_soyad)
+             VALUES (:adi, :hash, :ad)',
+            [
+                ':adi'  => 'admin',
+                ':hash' => $hash,
+                ':ad'   => 'Sistem Yöneticisi',
+            ]
+        );
+
+        return;
+    }
+
+    $eski = trim((string) $mevcut['sifre']);
+    if (str_starts_with($eski, '$2a$') || str_starts_with($eski, '$2b$')) {
+        $eski = '$2y$' . substr($eski, 4);
+    }
+
+    if ($eski === '' || !password_verify('admin123', $eski)) {
+        Database::execute(
+            'UPDATE yoneticiler SET sifre = :hash WHERE id = :id',
+            [
+                ':hash' => $hash,
+                ':id'   => (int) $mevcut['id'],
+            ]
+        );
+    }
+}
+
+function login_veritabani_mesaji(Throwable $e): string
+{
+    $kod = 0;
+    if ($e instanceof PDOException) {
+        $kod = (int) ($e->errorInfo[1] ?? 0);
+        if ($kod === 0 && preg_match('/\[(\d{4})\]/', $e->getMessage(), $m)) {
+            $kod = (int) $m[1];
+        }
+    }
+
+    $mesaj = match ($kod) {
+        1045 => 'MySQL kullanıcı adı veya şifresi reddedildi. Bu, kafe şifresi değil: app/config.php içindeki DB_USER / DB_PASS değerlerini XAMPP MySQL ile eşleştirin (varsayılan root ve boş şifre).',
+        1049 => 'kafe_rezervasyon veritabanı yok. phpMyAdmin\'den kafe-rezervasyon/database.sql dosyasını içe aktarın.',
+        1146 => 'yoneticiler tablosu yok. phpMyAdmin\'den database.sql dosyasını kafe_rezervasyon veritabanına içe aktarın.',
+        2002, 2003 => 'MySQL sunucusuna ulaşılamıyor. XAMPP Control Panel\'de MySQL\'i Start ile açın.',
+        default => 'Veritabanı hatası. XAMPP\'ta MySQL çalışıyor mu? database.sql içe aktarıldı mı? app/config.php içinde DB_NAME=kafe_rezervasyon doğru mu?',
+    };
+
+    if (defined('APP_DEBUG') && APP_DEBUG) {
+        $mesaj .= ' Ayrıntı: ' . $e->getMessage();
+    }
+
+    return $mesaj;
+}
 
 // Zaten icerdeyse formu tekrar gostermek yaniltir; panele al.
 if (Auth::girisYapildiMi()) {
@@ -21,14 +108,50 @@ if (Auth::girisYapildiMi()) {
 }
 
 if (post_istegi_mi()) {
-    csrf_kontrol_et();
+    // 419 die yerine flash: "sifre hatali" ile karismasin.
+    if (!csrf_dogrula()) {
+        flash_ekle('Güvenlik doğrulaması başarısız. Sayfayı yenileyip tekrar deneyin (çerez / CSRF).', 'warning');
+        yonlendir('login.php', 303);
+    }
 
+    // Asil adlar: kullanici_adi / sifre. Yedek: tarayici autofill bazen
+    // username / password gonderir; bos anahtar o zaman "sifre hatali"
+    // gibi gorunurdu.
     $kullaniciAdi = post('kullanici_adi');
-    $sifre        = post('sifre');
+    if ($kullaniciAdi === '') {
+        $kullaniciAdi = post('username');
+    }
+    $sifre = post('sifre');
+    if ($sifre === '') {
+        $sifre = post('password');
+    }
 
-    if (Auth::girisYap($kullaniciAdi, $sifre)) {
-        flash_ekle('Hoş geldiniz. Oturumunuz açıldı.', 'success');
-        yonlendir('index.php', 303);
+    if (method_exists(Database::class, 'hatayiFirlat')) {
+        Database::hatayiFirlat(true);
+    }
+
+    $dersHesabi = strcasecmp($kullaniciAdi, 'admin') === 0
+        && hash_equals('admin123', $sifre);
+
+    try {
+        Database::baglanti();
+
+        if ($dersHesabi) {
+            login_ders_admin_hazirla();
+        }
+
+        if (Auth::girisYap($kullaniciAdi, $sifre)) {
+            flash_ekle('Hoş geldiniz. Oturumunuz açıldı.', 'success');
+            yonlendir('index.php', 303);
+        }
+    } catch (PDOException $e) {
+        error_log('[login] PDO: ' . $e->getMessage());
+        flash_ekle(login_veritabani_mesaji($e), 'danger');
+        yonlendir('login.php', 303);
+    } catch (RuntimeException $e) {
+        error_log('[login] ' . $e->getMessage());
+        flash_ekle(login_veritabani_mesaji($e), 'danger');
+        yonlendir('login.php', 303);
     }
 
     // Ayni mesaj: kullanici adi mi sifre mi yanlis, soylemiyoruz.
