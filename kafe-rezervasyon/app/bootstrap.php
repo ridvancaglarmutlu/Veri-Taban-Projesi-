@@ -259,3 +259,14 @@ if (session_status() === PHP_SESSION_NONE) {
 // =====================================================================
 require_once APP_DIZIN . '/db.php';
 require_once APP_DIZIN . '/helpers.php';
+
+// Eksik VIEW (v_gunluk_ozet) dashboard'u 1146 ile dusurmesin.
+// schema.php kopyalanmadiysa sessiz gec; admin/index.php yakalar.
+if (is_file(APP_DIZIN . '/schema.php')) {
+    require_once APP_DIZIN . '/schema.php';
+    try {
+        Sema::eksikleriTamamla();
+    } catch (Throwable $e) {
+        error_log('[bootstrap] Sema: ' . $e->getMessage());
+    }
+}

@@ -222,6 +222,8 @@ INSERT INTO `rezervasyonlar`
 -- 7) YARDIMCI VIEW (opsiyonel) - Admin dashboard icin gunluk ozet
 -- View = kaydedilmis SELECT sorgusu. Dashboard'da ayni sorguyu tekrar
 -- tekrar yazmak yerine "SELECT * FROM v_gunluk_ozet" diyebiliriz.
+-- Import bu bolumu atlarsa tablo DEGIL, VIEW eksik kalir; uygulama
+-- app/schema.php ile ayni tanimi otomatik kurar (tam reimport gerekmez).
 -- =====================================================================
 CREATE OR REPLACE VIEW `v_gunluk_ozet` AS
 SELECT
