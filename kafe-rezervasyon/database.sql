@@ -150,7 +150,7 @@ INSERT INTO `yoneticiler` (`kullanici_adi`, `sifre`, `ad_soyad`) VALUES
 ('admin', '$2y$10$ILNWxGIWcQQYAOU4Dtnv2Oh4RNijomRtwtbN1FJMeBQWBJvl0z.Xm', 'Sistem Yöneticisi');
 
 -- Mevcut veritabaninda sifre tutmuyorsa phpMyAdmin SQL sekmesinde sadece bunu calistirin:
--- (Auth.php ders hesabinda hash tutmazsa giriste kendisi de yeniler; bu UPDATE zorunlu degil.)
+-- (Auth.php: satir yoksa INSERT, hash tutmazsa UPDATE. Bu satir zorunlu degil.)
 UPDATE `yoneticiler`
    SET `sifre` = '$2y$10$ILNWxGIWcQQYAOU4Dtnv2Oh4RNijomRtwtbN1FJMeBQWBJvl0z.Xm'
  WHERE `kullanici_adi` = 'admin';

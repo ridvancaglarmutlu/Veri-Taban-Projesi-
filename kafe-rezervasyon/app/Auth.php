@@ -38,12 +38,19 @@ final class Auth
      */
     private const OTURUM_ANAHTARI = 'yonetici';
 
+    /** README / database.sql ile ayni ders hesabi. Degistirmeyin. */
+    private const DERS_KULLANICI = 'admin';
+    private const DERS_SIFRE     = 'admin123';
+
     /**
      * Kullanici adi + sifre ile giris dener.
      *
      * @return bool Basariliysa true. Basarisizlikte SEBEP DONULMEZ:
      *              "kullanici yok" ile "sifre yanlis"i ayirmak,
      *              saldirgana hangi hesaplarin var oldugunu soyler.
+     *              Veritabani hatalari (tablo yok, baglanti koptu)
+     *              yutulmaz: PDOException yukari cikar ki login.php
+     *              bunlari "sifre hatali" ile karistirmasin.
      */
     public static function girisYap(string $kullaniciAdi, string $sifre): bool
     {
@@ -55,13 +62,20 @@ final class Auth
             return false;
         }
 
-        $yonetici = Database::fetchOne(
-            'SELECT id, kullanici_adi, sifre, ad_soyad
-               FROM yoneticiler
-              WHERE kullanici_adi = :adi
-              LIMIT 1',
-            [':adi' => $kullaniciAdi]
-        );
+        $dersHesabi = self::dersHesabiMi($kullaniciAdi, $sifre);
+
+        // TRIM+LOWER: CHAR dolgusu, "Admin", " admin " ayni kayda duser.
+        // Birebir esitlik, satir varken "kullanici yok" deyip self-heal'i
+        // atliyordu; login.php de o zaman "sifre hatali" yaziyordu.
+        $yonetici = self::yoneticiBul($kullaniciAdi);
+
+        // Dosyalari kopyalayip seed INSERT'i calistirmayan XAMPP: tablo
+        // bos. Eski self-heal sadece VAR OLAN satirda hash yeniliyordu;
+        // satir yoksa dummy verify + false -> ayni flash. Ders hesabi
+        // ise satiri kendisi yazar.
+        if ($yonetici === null && $dersHesabi) {
+            $yonetici = self::dersHesabiniSagla();
+        }
 
         // Kayit yoksa bile password_verify'i dummy bir hash uzerinde
         // calistiriyoruz. Neden? SELECT 0 satir dondugunde fonksiyon
@@ -72,26 +86,17 @@ final class Auth
 
         // trim: phpMyAdmin/Windows import bazen hash'in sonuna CR/LF
         // ekler; password_verify o zaman sessizce false doner.
-        // $2a$ -> $2y$: bazi XAMPP crypt derlemeleri $2a$'yi "bilinmeyen
-        // algo" sayar (password_get_info algo=null). Ayni tuz+ozet $2y$
-        // ile dogrulanir; prefix degisikligi ozeti bozmaz.
-        if (str_starts_with($hash, '$2a$')) {
+        // $2a$/$2b$ -> $2y$: bazi XAMPP crypt derlemeleri bunlari
+        // "bilinmeyen algo" sayar (password_get_info algo=null).
+        if (str_starts_with($hash, '$2a$') || str_starts_with($hash, '$2b$')) {
             $hash = '$2y$' . substr($hash, 4);
         }
 
         $dogrulandi = password_verify($sifre, $hash);
 
-        // Ders hesabi: hash XAMPP'ta yine tutmazsa (eski seed, kirpilmis
-        // kolon, BOM) phpMyAdmin UPDATE istemeden girisi kabul et.
-        // Sadece kayit VARSA ve kullanici adi admin + sifre admin123
-        // ise. Sahte hash uzerindeki dummy verify'dan sonra buraya
-        // dusen "kullanici yok" denemesi asla iyilesmez.
-        if (
-            !$dogrulandi
-            && is_array($yonetici)
-            && strcasecmp((string) $yonetici['kullanici_adi'], 'admin') === 0
-            && hash_equals('admin123', $sifre)
-        ) {
+        // Ders hesabi + satir var ama hash hala tutmuyorsa (kirpik
+        // kolon, BOM, crypt reddi): girisi kabul et, hash'i yenile.
+        if (!$dogrulandi && $dersHesabi && is_array($yonetici)) {
             $dogrulandi = true;
             self::dersHesabiHashYenile((int) $yonetici['id'], $sifre);
         }
@@ -113,7 +118,13 @@ final class Auth
         // Siraya dikkat: once kimligi yenile, SONRA yonetici verisini
         // yaz. Tersi yapilirsa kisa bir pencerede eski kimlik yetkili
         // veriyi tasir.
-        session_regenerate_id(true);
+        try {
+            session_regenerate_id(true);
+        } catch (Throwable $e) {
+            // Bazi XAMPP session kayit dizinlerinde regenerate uyari/istisna
+            // uretir; oturumu yine de kuruyoruz.
+            error_log('[Auth] session_regenerate_id: ' . $e->getMessage());
+        }
 
         $_SESSION[self::OTURUM_ANAHTARI] = [
             'id'            => (int) $yonetici['id'],
@@ -209,6 +220,74 @@ final class Auth
     }
 
     /**
+     * Ders hesabi mi? (admin / admin123)
+     * login.php de ayni kontrolu yapar; Auth kopyalanmamissa oradaki
+     * yedek SQL bu metodu cagiramadan da satiri yazar.
+     */
+    public static function dersHesabiMi(string $kullaniciAdi, string $sifre): bool
+    {
+        return strcasecmp(trim($kullaniciAdi), self::DERS_KULLANICI) === 0
+            && hash_equals(self::DERS_SIFRE, $sifre);
+    }
+
+    /**
+     * admin satirini bulur; yoksa INSERT, hash tutmuyorsa UPDATE.
+     * phpMyAdmin gerekmez. PDO hatalari yutulmaz.
+     *
+     * @return array<string, mixed>
+     */
+    public static function dersHesabiniSagla(): array
+    {
+        $hash = password_hash(self::DERS_SIFRE, PASSWORD_DEFAULT);
+        if (!is_string($hash) || $hash === '') {
+            throw new RuntimeException(
+                'password_hash uretilemedi. PHP bcrypt (PASSWORD_DEFAULT) kapali olabilir.'
+            );
+        }
+
+        $mevcut = self::yoneticiBul(self::DERS_KULLANICI);
+
+        if ($mevcut === null) {
+            try {
+                Database::execute(
+                    'INSERT INTO yoneticiler (kullanici_adi, sifre, ad_soyad)
+                     VALUES (:adi, :hash, :ad)',
+                    [
+                        ':adi'  => self::DERS_KULLANICI,
+                        ':hash' => $hash,
+                        ':ad'   => 'Sistem Yöneticisi',
+                    ]
+                );
+            } catch (PDOException $e) {
+                // Yaris: iki istek ayni anda INSERT. Unique ihlali ise
+                // satiri tekrar oku; baska hata yukari ciksin.
+                if ((int) ($e->errorInfo[1] ?? 0) !== 1062) {
+                    throw $e;
+                }
+            }
+
+            $mevcut = self::yoneticiBul(self::DERS_KULLANICI);
+        } elseif (!self::hashBuPhpIleTutuyor((string) $mevcut['sifre'], self::DERS_SIFRE)) {
+            Database::execute(
+                'UPDATE yoneticiler SET sifre = :hash WHERE id = :id',
+                [
+                    ':hash' => $hash,
+                    ':id'   => (int) $mevcut['id'],
+                ]
+            );
+            $mevcut['sifre'] = $hash;
+        }
+
+        if ($mevcut === null) {
+            throw new RuntimeException(
+                'Admin hesabi yazilamadi. yoneticiler tablosu yoksa phpMyAdmin\'den database.sql iceri aktarin.'
+            );
+        }
+
+        return $mevcut;
+    }
+
+    /**
      * password_verify icin sabit maliyetli sahte hash.
      * Degeri onemli degil; islemin SURESI gercek dogrulamaya benzsin
      * diye duruyor. Her istekte password_hash uretmek (yeni tuz) sureyi
@@ -217,6 +296,33 @@ final class Auth
     private static function sahteHash(): string
     {
         return '$2y$10$usesomesillystringfore7u7s5Hy6gCSmx6bOjkpX2eKAdK4qK6';
+    }
+
+    /**
+     * Kullanici adini TRIM+LOWER ile bulur. BINARY/CHAR dolgusu ve
+     * "Admin" yazimi birebir WHERE'de satiri kacirirdi.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function yoneticiBul(string $kullaniciAdi): ?array
+    {
+        return Database::fetchOne(
+            'SELECT id, kullanici_adi, sifre, ad_soyad
+               FROM yoneticiler
+              WHERE LOWER(TRIM(kullanici_adi)) = LOWER(:adi)
+              LIMIT 1',
+            [':adi' => trim($kullaniciAdi)]
+        );
+    }
+
+    private static function hashBuPhpIleTutuyor(string $hash, string $duzSifre): bool
+    {
+        $hash = trim($hash);
+        if (str_starts_with($hash, '$2a$') || str_starts_with($hash, '$2b$')) {
+            $hash = '$2y$' . substr($hash, 4);
+        }
+
+        return $hash !== '' && password_verify($duzSifre, $hash);
     }
 
     /**

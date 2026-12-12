@@ -41,12 +41,29 @@ final class Database
     private static ?PDO $pdo = null;
 
     /**
+     * true ise baglanti hatasi die()/hataEkrani yerine PDOException
+     * firlatir. login.php bunu yakalayip "sifre hatali" yerine net
+     * bir veritabani mesaji gosterir. Diger sayfalar varsayilan
+     * davranisi korur (503 / gelistirme ekrani).
+     */
+    private static bool $hatayiFirlat = false;
+
+    /**
      * Yapici metot private: "new Database()" yazilamaz.
      * Boylece bu siniftan yanlislikla ikinci bir ornek uretilemez;
      * baglantiya ulasmanin tek yolu Database::baglanti() olur.
      */
     private function __construct()
     {
+    }
+
+    /**
+     * Baglanti hatalarinin die yerine istisna olarak yukari cikmasi.
+     * login.php POST isleminden once acar.
+     */
+    public static function hatayiFirlat(bool $acik): void
+    {
+        self::$hatayiFirlat = $acik;
     }
 
     /**
@@ -236,6 +253,14 @@ final class Database
             //   #0 /app/db.php(120): PDO->__construct('mysql:host=...', 'root', 'GizliSifre')
             // Bu yuzden hata mesajini kullaniciya gostermek SADECE
             // gelistirme ortaminda kabul edilebilir.
+            error_log('[DB] Baglanti hatasi: ' . $e->getMessage());
+
+            // login.php yakalasin diye: aksi halde "sifre hatali" flash'i
+            // baglanti kopuklugunu gizlerdi.
+            if (self::$hatayiFirlat) {
+                throw $e;
+            }
+
             if (APP_DEBUG) {
                 self::hataEkrani(
                     'Veritabani baglantisi kurulamadi',
@@ -250,7 +275,6 @@ final class Database
             // Canli ortam: ayrinti sunucu log'una, kullaniciya genel mesaj.
             // error_log ciktisi Apache'nin error.log dosyasina duser;
             // boylece bilgi kaybolmaz ama disari sizmaz.
-            error_log('[DB] Baglanti hatasi: ' . $e->getMessage());
             http_response_code(503); // 503 Service Unavailable
             die('Servis su anda kullanilamiyor. Lutfen birazdan tekrar deneyin.');
         }
