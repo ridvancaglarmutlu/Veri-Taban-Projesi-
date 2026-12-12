@@ -267,15 +267,13 @@ if (post_istegi_mi()) {
     }
 
     // --- AD SOYAD --------------------------------------------------------
-    // mb_strlen kullaniyoruz, strlen DEGIL. strlen BAYT sayar; UTF-8'de
-    // Turkce harfler 2 bayt tutar. Icinde 5 Turkce harf olan 20 harflik
-    // bir isim strlen'e gore 25'tir; 100 karakterlik alan 80 harfte dolar
-    // ve kullanici sebebini anlayamadigi bir hata alir.
-    //
-    // mb_strlen "mbstring" eklentisiyle gelir. XAMPP'ta varsayilan olarak
-    // ACIKTIR; kendi kurdugunuz bir PHP'de eksikse php.ini icinde
-    // "extension=mbstring" satirini etkinlestirmeniz gerekir.
-    $adUzunlugu = mb_strlen($eski['musteri_adi'], 'UTF-8');
+    // Karakter sayisi, bayt degil. strlen UTF-8'de Turkce harfi 2 sayar;
+    // 20 harflik bir isim 25 "karakter" gorunur, VARCHAR(100) erken dolar.
+    // mb_strlen dogrudur ama mbstring her kurulumda acik degildir
+    // (olumcul hata). Yoksa PCRE UTF-8 ile ayni sayimi yapariz.
+    $adUzunlugu = function_exists('mb_strlen')
+        ? mb_strlen($eski['musteri_adi'], 'UTF-8')
+        : (int) preg_match_all('/./us', $eski['musteri_adi']);
     if ($adUzunlugu < 3) {
         $hatalar['musteri_adi'] = 'Ad soyad en az 3 karakter olmalıdır.';
     } elseif ($adUzunlugu > 100) {
@@ -297,7 +295,10 @@ if (post_istegi_mi()) {
     }
 
     // --- NOT (opsiyonel) ---------------------------------------------------
-    if (mb_strlen($eski['musteri_notu'], 'UTF-8') > 255) {
+    $notUzunlugu = function_exists('mb_strlen')
+        ? mb_strlen($eski['musteri_notu'], 'UTF-8')
+        : (int) preg_match_all('/./us', $eski['musteri_notu']);
+    if ($notUzunlugu > 255) {
         $hatalar['musteri_notu'] = 'Not en fazla 255 karakter olabilir.';
     }
 

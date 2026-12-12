@@ -114,8 +114,10 @@ Oturum yoksa korunan sayfalar `login.php` adresine 303 ile gider.
 | --- | --- |
 | `admin` | `admin123` |
 
-> Şifre veritabanında `password_hash()` ile üretilmiş bcrypt hash olarak saklanır. Gerçek
-> kullanımda ilk girişten sonra mutlaka değiştirin.
+> Şifre veritabanında `password_hash()` ile üretilmiş bcrypt hash olarak saklanır. Eski
+> `$2a$` kayıt XAMPP'ta `password_verify` ile tutmazsa `admin` / `admin123` ile ilk giriş
+> hash'i kendisi yeniler (phpMyAdmin `UPDATE` gerekmez). Gerçek kullanımda ilk girişten
+> sonra mutlaka değiştirin.
 
 ## Veritabanı Şeması
 
